@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
+using System.Security.AccessControl;
 using System.Threading;
 
 namespace OucAutoNet
@@ -65,16 +66,47 @@ namespace OucAutoNet
             Stopwatch clock = Stopwatch.StartNew();
             while ((int)task.State == 4 || (int)task.State == 2)
             {
-                if (clock.Elapsed.TotalSeconds >= 15)
+                if (clock.Elapsed.TotalSeconds >= Defaults.StopTimeoutSeconds)
                     throw new IOException("上次联网任务尚未停止，请稍后重试。");
-                Thread.Sleep(100);
+                Thread.Sleep(Defaults.StopPollMilliseconds);
             }
+        }
+
+        private static FileStream OpenStoppedImage(string path)
+        {
+            // 任务变为“就绪”时进程可能仍在退出。Windows 会拒绝打开仍被执行的 EXE 的写句柄。
+            // 保持句柄直到改名或删除完成，避免检查与文件操作之间又启动旧程序。
+            var clock = Stopwatch.StartNew();
+            while (true)
+            {
+                try
+                {
+                    return new FileStream(path, FileMode.Open, FileSystemRights.WriteData | FileSystemRights.Delete,
+                        FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.None);
+                }
+                catch (FileNotFoundException) { return null; }
+                catch (DirectoryNotFoundException) { return null; }
+                catch (IOException error)
+                {
+                    const int sharingViolation = unchecked((int)0x80070020);
+                    if (error.HResult != sharingViolation) throw;
+                    if (clock.Elapsed.TotalSeconds >= Defaults.StopTimeoutSeconds)
+                        throw new IOException("等待文件解除占用超时：" + path, error);
+                    Thread.Sleep(Defaults.StopPollMilliseconds);
+                }
+            }
+        }
+
+        private static void DeleteStoppedImage(string path)
+        {
+            using (var image = OpenStoppedImage(path))
+                if (image != null) File.Delete(path);
         }
 
         private static Mutex EditLock()
         {
             bool created;
-            var mutex = new Mutex(false, @"Global\OUC-AutoNet-Setup", out created);
+            var mutex = new Mutex(false, Defaults.EditMutexName, out created);
             if (created) return mutex;
             mutex.Dispose();
             throw new InvalidOperationException("另一个窗口正在修改开机联网设置。");
@@ -86,7 +118,6 @@ namespace OucAutoNet
             {
                 dynamic definition = Definition(service, settings);
                 dynamic oldTask = Find();
-                Stop(oldTask);
                 Directory.CreateDirectory(Defaults.Directory);
                 string source = Assembly.GetExecutingAssembly().Location;
                 string stage = Defaults.Worker + ".new";
@@ -95,10 +126,19 @@ namespace OucAutoNet
                 bool replace = File.Exists(Defaults.Worker);
                 try
                 {
+                    if (copy) File.Copy(source, stage, true);
+                    Stop(oldTask);
                     if (copy)
                     {
-                        File.Copy(source, stage, true);
-                        if (replace) File.Replace(stage, Defaults.Worker, backup);
+                        if (replace)
+                        {
+                            using (OpenStoppedImage(Defaults.Worker))
+                            {
+                                // 旧版本可能留下仍被占用的 .old。先释放旧备份，再创建本次的回滚副本。
+                                DeleteStoppedImage(backup);
+                                File.Replace(stage, Defaults.Worker, backup);
+                            }
+                        }
                         else File.Move(stage, Defaults.Worker);
                     }
                     try
@@ -112,7 +152,7 @@ namespace OucAutoNet
                         if (copy && !replace) File.Delete(Defaults.Worker);
                         throw;
                     }
-                    File.Delete(backup);
+                    DeleteStoppedImage(backup);
                     File.Delete(Defaults.StatusFile);
                 }
                 finally { File.Delete(stage); }
@@ -129,14 +169,15 @@ namespace OucAutoNet
             using (EditLock())
             {
                 dynamic task = Find();
-                if (task != null)
+                Stop(task);
+                using (OpenStoppedImage(Defaults.Worker))
+                using (OpenStoppedImage(Defaults.Worker + ".old"))
                 {
-                    Stop(task);
-                    folder.DeleteTask(Defaults.TaskName, 0);
+                    if (task != null) folder.DeleteTask(Defaults.TaskName, 0);
+                    if (!Directory.Exists(Defaults.Directory)) return;
+                    foreach (string path in new[] { Defaults.Worker, Defaults.Worker + ".new", Defaults.Worker + ".old", Defaults.StatusFile })
+                        File.Delete(path);
                 }
-                if (!Directory.Exists(Defaults.Directory)) return;
-                foreach (string path in new[] { Defaults.Worker, Defaults.Worker + ".new", Defaults.Worker + ".old", Defaults.StatusFile })
-                    File.Delete(path);
                 if (Directory.GetFileSystemEntries(Defaults.Directory).Length == 0)
                     Directory.Delete(Defaults.Directory);
             }

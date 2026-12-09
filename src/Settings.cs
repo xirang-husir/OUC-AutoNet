@@ -21,7 +21,10 @@ namespace OucAutoNet
         public const int ConfirmSeconds = 5;
         public const int LoginCooldownSeconds = 300;
         public const int LoginSettleSeconds = 2;
+        public const int StopTimeoutSeconds = 15;
+        public const int StopPollMilliseconds = 100;
         public const string TaskName = "OUC-AutoNet";
+        public static readonly string EditMutexName = @"Global\" + TaskName + "-Setup";
         public static readonly string Directory = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), TaskName);
         public static readonly string Worker = Path.Combine(Directory, "Connect.exe");
