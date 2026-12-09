@@ -123,11 +123,11 @@ namespace OucAutoNet
                 string.Equals(p.WlanConnectionProfileDetails.GetConnectedSsid(), ssid, StringComparison.Ordinal));
         }
 
-        private static IPAddress Address(Guid id)
+        internal static IPAddress Address(Guid id)
         {
             var nic = NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n =>
                 string.Equals(n.Id, id.ToString("B"), StringComparison.OrdinalIgnoreCase));
-            if (nic == null) return null;
+            if (nic == null || nic.OperationalStatus != OperationalStatus.Up) return null;
             return nic.GetIPProperties().UnicastAddresses
                 .Where(a => a.Address.AddressFamily == AddressFamily.InterNetwork &&
                     a.DuplicateAddressDetectionState == DuplicateAddressDetectionState.Preferred)

@@ -16,6 +16,11 @@ namespace OucAutoNet
         public const int RequestSeconds = 8;
         public const int JoinSeconds = 25;
         public const int RetrySeconds = 60;
+        public const bool MonitorByDefault = true;
+        public const int MonitorSeconds = 60;
+        public const int ConfirmSeconds = 5;
+        public const int LoginCooldownSeconds = 300;
+        public const int LoginSettleSeconds = 2;
         public const string TaskName = "OUC-AutoNet";
         public static readonly string Directory = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), TaskName);
@@ -25,11 +30,15 @@ namespace OucAutoNet
 
     internal sealed class Settings
     {
+        public Settings() { Monitor = Defaults.MonitorByDefault; }
+
         public Guid Adapter { get; set; }
         public string Ssid { get; set; }
+        public bool Monitor { get; set; }
         public string PortalHost { get; set; }
         public string Account { get; set; }
         public string Password { get; set; }
+        internal bool HasCredentials { get { return !string.IsNullOrEmpty(Account) && !string.IsNullOrEmpty(Password); } }
 
         public string Pack()
         {

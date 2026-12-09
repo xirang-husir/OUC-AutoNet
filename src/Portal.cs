@@ -51,6 +51,11 @@ namespace OucAutoNet
                 if (response == null) throw;
                 using (response) { throw new WebException("HTTP " + (int)response.StatusCode); }
             }
+            catch (IOException)
+            {
+                // 已收到响应头后断网，也应按本次网络请求失败处理。
+                throw new WebException("网络响应读取中断。", WebExceptionStatus.ReceiveFailure);
+            }
         }
 
         public bool Online()
@@ -60,8 +65,16 @@ namespace OucAutoNet
         }
     }
 
-    internal static class Portal
+    internal enum Access { Online, NeedsBinding, PortalOnline, Submitted, DeviceLimit, CoolingDown, Rejected }
+
+    internal sealed class Portal
     {
+        private readonly Func<TimeSpan> elapsed;
+        private TimeSpan nextLogin;
+        private Access waiting = Access.CoolingDown;
+
+        public Portal(Func<TimeSpan> elapsed) { this.elapsed = elapsed; }
+
         private static string Field(string html, string name)
         {
             return Regex.Match(html, @"\b" + name + @"\s*=\s*['""]([^'""]*)['""]").Groups[1].Value.Trim();
@@ -94,14 +107,15 @@ namespace OucAutoNet
             throw new InvalidDataException("学校门户返回的数据格式已变化。");
         }
 
-        public static bool LoginIfNeeded(Settings settings, IPAddress localIp, Func<Uri, string> read)
+        public Access LoginIfNeeded(Settings settings, IPAddress localIp, Func<Uri, string> read)
         {
             if (settings.PortalHost != Defaults.ThreeCampuses && settings.PortalHost != Defaults.WestCoast)
                 throw new InvalidDataException("请选择实验室所在校区。");
+            if (waiting == Access.Rejected || elapsed() < nextLogin) return waiting;
             var home = new Uri("https://" + settings.PortalHost + "/");
             string page = read(home);
             string pageId = Regex.Match(page, @"Dr\.COMWebLoginID_(\d+)\.htm", RegexOptions.IgnoreCase).Groups[1].Value;
-            if (pageId == "1") return false;
+            if (pageId == "1") return Access.PortalOnline;
             if (pageId != "0")
                 throw new InvalidDataException("未识别出该校区的校园网上网登录页，请核对校区。");
 
@@ -134,6 +148,9 @@ namespace OucAutoNet
             string method = Value(data, "login_method");
             if (method != "1" && method != "9") throw new InvalidDataException("学校门户当前的认证方式需要更新程序。");
             string account = (Value(data, "account_prefix") == "1" ? ",0," : "") + settings.Account + Value(data, "account_suffix");
+            // 提交前开始计时。即使本次响应丢失或登录后又被挤下线，也不会连续提交密码。
+            nextLogin = elapsed() + TimeSpan.FromSeconds(Defaults.LoginCooldownSeconds);
+            waiting = Access.CoolingDown;
             var answer = Call(read, new Uri(api, "login"), new Dictionary<string, string> {
                 { "login_method", method }, { "user_account", account }, { "user_password", settings.Password },
                 { "wlan_user_ip", ip }, { "wlan_user_ipv6", "" },
@@ -141,9 +158,21 @@ namespace OucAutoNet
                 { "wlan_ac_ip", "" }, { "wlan_ac_name", "" }, { "terminal_type", "1" }
             });
             string result = Value(answer, "result");
-            if (result == "1" || result == "ok") return true;
-            if (Value(answer, "ret_code") == "2" && Value(answer, "msg").Contains("已经在线")) return false;
-            throw new InvalidDataException("校园网未接受登录。请在学校网页核对账号、密码、余额及设备数，然后重新配置。");
+            if (result == "1" || result == "ok") return Access.Submitted;
+            string message = Value(answer, "msg");
+            if (Value(answer, "ret_code") == "2" && Regex.IsMatch(message, "已(?:经)?在线|already online", RegexOptions.IgnoreCase))
+                return Access.PortalOnline;
+            // 仅按门户明确返回的文字识别设备上限，不根据断网现象猜测原因。
+            bool mentionsDevice = Regex.IsMatch(message, "在线|设备|终端|会话|并发|连接数|devices?|terminals?|sessions?|connections?|online users?", RegexOptions.IgnoreCase);
+            bool mentionsLimit = Regex.IsMatch(message, @"上限|超限|已满|过多|(?:已达|达到|超过|超出).{0,12}(?:限制|最大|数量|数)|too many|limit|maximum", RegexOptions.IgnoreCase);
+            if (mentionsDevice && mentionsLimit) waiting = Access.DeviceLimit;
+            else if (result == "0" || result == "fail")
+            {
+                bool temporary = Regex.IsMatch(message, "稍后再试|系统繁忙|服务暂不可用|请求超时|try again later|temporarily unavailable|timed out", RegexOptions.IgnoreCase);
+                if (!temporary) waiting = Access.Rejected;
+            }
+            else throw new InvalidDataException("未能识别校园网登录结果。");
+            return waiting;
         }
     }
 }

@@ -40,7 +40,9 @@ namespace OucAutoNet
         internal static dynamic Definition(dynamic scheduler, Settings settings)
         {
             dynamic task = scheduler.NewTask(0);
-            task.RegistrationInfo.Description = "在 Windows 登录前连接所选海大校园网，联网后退出。";
+            task.RegistrationInfo.Description = settings.Monitor
+                ? "开机连接所选海大校园网，持续检测并在掉线后恢复连接。"
+                : "在 Windows 登录前连接所选海大校园网，联网后退出。";
             task.Principal.UserId = SystemSid;
             task.Principal.LogonType = ServiceAccount;
             task.Triggers.Create(8); // TASK_TRIGGER_BOOT，在系统启动时执行。

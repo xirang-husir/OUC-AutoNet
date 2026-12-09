@@ -12,10 +12,16 @@ On the lab PC, choose **Code → Download ZIP** on GitHub and extract it once, o
 
 1. Double-click **OUC-AutoNet-Setup.exe** in the project root. Select **Yes** at the Windows permission prompt. If the PC has several Wi-Fi adapters, choose the one you use on campus.
 2. Choose the network the PC should join at startup. If both normally give you internet access, check what happens when this adapter reconnects.
-   - **OUC-AUTO** (default) uses OUC's device binding. The first time you connect with this adapter, sign in once on the university's portal. Disconnect and reconnect. If you can then open a website outside OUC without signing in again, choose this option. Setup requires no campus password in this mode.
+   - **OUC-AUTO** (default) uses OUC's device binding. Sign in once on the university portal with this adapter. If you can reach the internet after reconnecting, you can leave credentials unset. If the portal asks for your password again after another device displaces your session, select **OUC-AUTO 要求网页登录时，使用账号补登** (sign in again when prompted), choose your campus, and enter your campus network credentials.
    - **OUC-WIFI** uses a web login. Select the campus where the PC is located and enter your campus network username and password. At startup, the tool joins OUC-WIFI and checks internet access. It submits your credentials to that campus's portal only when a login is needed.
-3. Click **保存配置 (Save settings)**. When **配置完成 (Setup complete)** appears, you can close the window or select **Yes** to test the connection and see the result. The test may switch the PC's current Wi-Fi, so run the first test while you're at the PC.
+3. **联网后持续监测，掉线时自动重连** (monitor and reconnect) is selected by default. Clear it for a single connection at startup. Click **保存配置 (Save settings)**, then select **Yes** to connect and apply the settings now, or **No** to start at the next boot. Connecting now may switch Wi-Fi, so run the first test while you're at the PC. To upgrade an existing installation, run the new setup executable and save again.
 4. Set your remote access software to start with Windows and enable unattended access. Before leaving the lab, restart the PC, leave it at the Windows sign-in screen, and try connecting from another device.
+
+## If the connection drops
+
+The background task checks internet access through the selected Wi-Fi adapter every 60 seconds. If a check fails, it checks again after 5 seconds. Two failures start recovery. If the adapter has left the configured campus Wi-Fi, the task tries to rejoin it. If it is still on that Wi-Fi, it keeps the link and submits saved credentials only when the campus portal shows that the session has ended. Monitoring resumes after recovery and continues when you close the setup window.
+
+Automatic sign-in attempts are at least 5 minutes apart. If the portal reports that the device limit has been reached, the task keeps checking connectivity while it waits to try again. If the portal rejects the credentials, the task records the result and pauses sign-in attempts. Check the account details and save the settings again to resume.
 
 ## Campus sign-in pages
 
@@ -30,9 +36,9 @@ OUC recognizes a bound Wi-Fi adapter by its MAC address. If OUC-AUTO keeps promp
 
 ## Change or remove the setup
 
-To change the Wi-Fi, campus, or password, run **OUC-AutoNet-Setup.exe** again and save. To remove the setup, double-click **OUC-AutoNet-Remove.exe** and approve the Windows permission prompt. It stops and removes the tool's startup task, saved credentials, and installed files. Windows manages your existing Wi-Fi profiles, and OUC manages device bindings. If you use a metered plan and want to end your session, select **Logout** on your campus sign-in page.
+To change the Wi-Fi, campus, or password, run **OUC-AutoNet-Setup.exe** again and save. To remove the setup, double-click **OUC-AutoNet-Remove.exe** and approve the Windows permission prompt. It stops monitoring and removes the startup task, saved credentials, and installed files. Windows manages your existing Wi-Fi profiles, and OUC manages device bindings. To end your session manually, turn off monitoring and save before selecting **Logout** on the campus portal, so the task does not sign you back in.
 
-After setup, you can move or delete the project folder. The program is installed in `%ProgramFiles%\OUC-AutoNet`. The setup window and `last-run.txt` in that folder show the most recent connection result. By default, each attempt waits up to 25 seconds for Wi-Fi, and each network request has an 8-second timeout. If the network is still starting, the tool retries after 60 seconds. It exits once external internet access is confirmed. If the portal rejects a login, the tool records that result and stops the current run.
+After setup, you can move or delete the project folder. The program is installed in `%ProgramFiles%\OUC-AutoNet`. The setup window and `last-run.txt` in that folder show the latest connection or recovery status. Each recovery attempt waits up to 25 seconds for Wi-Fi, and each network request has an 8-second timeout. If the network is still starting, the tool retries after 60 seconds.
 
 ## Rebuild from source
 
