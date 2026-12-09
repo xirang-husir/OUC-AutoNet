@@ -2,6 +2,7 @@
 
 [简体中文](./README.md) | **English**
 
+This project development aims to resolve the issues under such circumstances:
 After a remote restart, a lab PC can sit at the Windows sign-in screen while its remote access software is offline. OUC-AutoNet connects to your chosen Ocean University of China (OUC) Wi-Fi network at startup, before anyone signs in. It runs on Windows 10 and 11 PCs with a Wi-Fi adapter.
 
 ## Set up
