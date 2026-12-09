@@ -1,0 +1,143 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Threading;
+
+namespace OucAutoNet
+{
+    internal sealed class Startup
+    {
+        private readonly dynamic service;
+        private readonly dynamic folder;
+        private const int ServiceAccount = 5;
+        private const string SystemSid = "S-1-5-18";
+        private const string TaskAccess = "D:P(A;;FA;;;SY)(A;;FA;;;BA)";
+
+        public Startup()
+        {
+            service = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service", true));
+            service.Connect();
+            folder = service.GetFolder(@"\");
+        }
+
+        private dynamic Find()
+        {
+            try { return folder.GetTask(Defaults.TaskName); }
+            catch (Exception error)
+            {
+                if (error.HResult != unchecked((int)0x80070002)) throw;
+                return null;
+            }
+        }
+
+        public Settings Read()
+        {
+            dynamic task = Find();
+            return task == null ? null : Settings.Unpack((string)task.Definition.Data);
+        }
+
+        internal static dynamic Definition(dynamic scheduler, Settings settings)
+        {
+            dynamic task = scheduler.NewTask(0);
+            task.RegistrationInfo.Description = "在 Windows 登录前连接所选海大校园网，联网后退出。";
+            task.Principal.UserId = SystemSid;
+            task.Principal.LogonType = ServiceAccount;
+            task.Triggers.Create(8); // TASK_TRIGGER_BOOT，在系统启动时执行。
+            task.Settings.DisallowStartIfOnBatteries = false;
+            task.Settings.StopIfGoingOnBatteries = false;
+            task.Settings.RunOnlyIfNetworkAvailable = false;
+            task.Settings.ExecutionTimeLimit = "PT0S";
+            task.Settings.MultipleInstances = 2; // IgnoreNew
+            dynamic action = task.Actions.Create(0);
+            action.Path = Defaults.Worker;
+            action.Arguments = "--boot";
+            task.Data = settings.Pack();
+            return task;
+        }
+
+        private static void Stop(dynamic task)
+        {
+            if (task == null || ((int)task.State != 4 && (int)task.State != 2)) return;
+            task.Stop(0);
+            Stopwatch clock = Stopwatch.StartNew();
+            while ((int)task.State == 4 || (int)task.State == 2)
+            {
+                if (clock.Elapsed.TotalSeconds >= 15)
+                    throw new IOException("上次联网任务尚未停止，请稍后重试。");
+                Thread.Sleep(100);
+            }
+        }
+
+        private static Mutex EditLock()
+        {
+            bool created;
+            var mutex = new Mutex(false, @"Global\OUC-AutoNet-Setup", out created);
+            if (created) return mutex;
+            mutex.Dispose();
+            throw new InvalidOperationException("另一个窗口正在修改开机联网设置。");
+        }
+
+        public void Install(Settings settings)
+        {
+            using (EditLock())
+            {
+                dynamic definition = Definition(service, settings);
+                dynamic oldTask = Find();
+                Stop(oldTask);
+                Directory.CreateDirectory(Defaults.Directory);
+                string source = Assembly.GetExecutingAssembly().Location;
+                string stage = Defaults.Worker + ".new";
+                string backup = Defaults.Worker + ".old";
+                bool copy = !string.Equals(source, Defaults.Worker, StringComparison.OrdinalIgnoreCase);
+                bool replace = File.Exists(Defaults.Worker);
+                try
+                {
+                    if (copy)
+                    {
+                        File.Copy(source, stage, true);
+                        if (replace) File.Replace(stage, Defaults.Worker, backup);
+                        else File.Move(stage, Defaults.Worker);
+                    }
+                    try
+                    {
+                        // 一次注册同时提交账号、网卡和开机触发器。任务仅对管理员和 SYSTEM 可读。
+                        folder.RegisterTaskDefinition(Defaults.TaskName, definition, 6, SystemSid, null, ServiceAccount, TaskAccess);
+                    }
+                    catch
+                    {
+                        if (copy && replace) File.Replace(backup, Defaults.Worker, null);
+                        if (copy && !replace) File.Delete(Defaults.Worker);
+                        throw;
+                    }
+                    File.Delete(backup);
+                    File.Delete(Defaults.StatusFile);
+                }
+                finally { File.Delete(stage); }
+            }
+        }
+
+        public void StartNow()
+        {
+            using (EditLock()) { folder.GetTask(Defaults.TaskName).Run(null); }
+        }
+
+        public void Remove()
+        {
+            using (EditLock())
+            {
+                dynamic task = Find();
+                if (task != null)
+                {
+                    Stop(task);
+                    folder.DeleteTask(Defaults.TaskName, 0);
+                }
+                if (!Directory.Exists(Defaults.Directory)) return;
+                foreach (string path in new[] { Defaults.Worker, Defaults.Worker + ".new", Defaults.Worker + ".old", Defaults.StatusFile })
+                    File.Delete(path);
+                if (Directory.GetFileSystemEntries(Defaults.Directory).Length == 0)
+                    Directory.Delete(Defaults.Directory);
+            }
+        }
+    }
+}
